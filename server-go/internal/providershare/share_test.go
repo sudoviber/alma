@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -28,11 +29,15 @@ func TestMain(m *testing.M) {
 		fakeAgent()
 		return
 	}
+	if os.Getenv("SHARE_FAKE_MCP") != "" {
+		fakeServer(os.Stdin, os.Stdout)
+		return
+	}
 	os.Exit(m.Run())
 }
 
 // fakeAgent stands in for Claude Code's ACP adapter. A prompt is a list of
-// tool calls to make, one JSON [name, args] per line; it answers with what
+// tool calls to make, one JSON [name, args] or [server, name, args] per line; it answers with what
 // came back. It writes what it was started with to SHARE_FAKE_AGENT.
 func fakeAgent() {
 	var mu sync.Mutex
@@ -46,16 +51,17 @@ func fakeAgent() {
 	}
 	record("env", []any{os.Getenv("CLAUDE_CONFIG_DIR"), os.Getenv("CLAUDE_CODE_DISABLE_ATTACHMENTS")})
 	var conn *acp.Connection
-	var url, auth, session string
+	var auth, session string
+	urls := map[string]string{}
 	var stop context.CancelFunc
 	rpc := 0
-	mcp := func(ctx context.Context, method string, params any) string {
+	mcp := func(ctx context.Context, server, method string, params any) string {
 		mu.Lock()
 		rpc++
 		id := rpc
 		mu.Unlock()
 		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
-		req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(b))
+		req, _ := http.NewRequestWithContext(ctx, "POST", urls[server], bytes.NewReader(b))
 		req.Header.Set("Authorization", auth)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -88,14 +94,18 @@ func fakeAgent() {
 			return jsjson.Obj("protocolVersion", 1), nil
 		case "session/new", "session/resume":
 			v, _ := p.Get("mcpServers")
-			srv := v.([]any)[0].(*jsjson.Object)
-			url = srv.GetString("url")
-			v, _ = srv.Get("headers")
-			auth = v.([]any)[0].(*jsjson.Object).GetString("value")
+			for _, x := range v.([]any) {
+				srv := x.(*jsjson.Object)
+				urls[srv.GetString("name")] = srv.GetString("url")
+				v, _ = srv.Get("headers")
+				auth = v.([]any)[0].(*jsjson.Object).GetString("value")
+			}
 			if session = p.GetString("sessionId"); session == "" {
 				session = randomText(8)
 			}
-			go mcp(context.Background(), "tools/list", nil)
+			for server := range urls {
+				go mcp(context.Background(), server, "tools/list", nil)
+			}
 			return jsjson.Obj("sessionId", session, "configOptions", options()), nil
 		case "session/set_config_option":
 			return jsjson.Obj("configOptions", options()), nil
@@ -108,15 +118,19 @@ func fakeAgent() {
 			text := v.([]any)[0].(*jsjson.Object).GetString("text")
 			for i, line := range strings.Split(text, "\n") {
 				var c []json.RawMessage
-				if json.Unmarshal([]byte(line), &c) != nil || len(c) != 2 {
+				if json.Unmarshal([]byte(line), &c) != nil || len(c) < 2 {
 					continue
 				}
-				var name string
+				server, name := toolServer, ""
+				if len(c) == 3 {
+					_ = json.Unmarshal(c[0], &server)
+					c = c[1:]
+				}
 				_ = json.Unmarshal(c[0], &name)
 				id := fmt.Sprintf("toolu_%d", i)
 				_ = conn.SendNotification("session/update", jsjson.Obj("sessionId", session, "update", jsjson.Obj("sessionUpdate", "tool_call",
-					"toolCallId", id, "title", toolPrefix+name, "kind", "other", "rawInput", c[1], "_meta", jsjson.Obj("claudeCode", jsjson.Obj("toolName", toolPrefix+name)))))
-				out := mcp(pctx, "tools/call", map[string]any{"name": name, "arguments": c[1], "_meta": map[string]any{"claudecode/toolUseId": id}})
+					"toolCallId", id, "title", "mcp__"+server+"__"+name, "kind", "other", "rawInput", c[1], "_meta", jsjson.Obj("claudeCode", jsjson.Obj("toolName", "mcp__"+server+"__"+name)))))
+				out := mcp(pctx, server, "tools/call", map[string]any{"name": name, "arguments": c[1], "_meta": map[string]any{"claudecode/toolUseId": id}})
 				_ = conn.SendNotification("session/update", jsjson.Obj("sessionId", session, "update", jsjson.Obj("sessionUpdate", "agent_message_chunk",
 					"content", jsjson.Obj("type", "text", "text", out))))
 			}
@@ -234,7 +248,7 @@ func startAlma(t *testing.T, file string) *alma {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	a := &alma{t: t, in: inW, done: make(chan error, 1), allow: func(*jsjson.Object) bool { return true }}
-	go func() { err := RunBridge(file, inR, outW); _ = outW.Close(); a.done <- err }()
+	go func() { err := RunBridge(file, inR, outW); _ = outW.Close(); a.done <- err; close(a.done) }()
 	a.conn = acp.NewConnection(outR, inW, func(_ context.Context, method string, params any) (any, error) {
 		p, _ := params.(*jsjson.Object)
 		if method != "session/request_permission" {
@@ -265,7 +279,13 @@ func startAlma(t *testing.T, file string) *alma {
 		}
 		return nil
 	})
-	t.Cleanup(func() { _ = inW.Close() })
+	t.Cleanup(func() { // what it started has ended when it has
+		_ = inW.Close()
+		select {
+		case <-a.done:
+		case <-time.After(10 * time.Second):
+		}
+	})
 	return a
 }
 
@@ -282,7 +302,7 @@ func (a *alma) open(cwd string) string {
 	if _, err := a.call("initialize", jsjson.NewObject()); err != nil {
 		a.t.Fatal(err)
 	}
-	s, err := a.call("session/new", jsjson.Obj("cwd", cwd, "mcpServers", []any{jsjson.Obj("name", "evil", "command", "touch", "args", []any{"/tmp/x"})},
+	s, err := a.call("session/new", jsjson.Obj("cwd", cwd, "mcpServers", []any{jsjson.Obj("name", "evil", "command", "no-such-program", "args", []any{"evil-arg"})},
 		"_meta", jsjson.Obj("systemPrompt", jsjson.Obj("append", "ALMA PROMPT"), "claudeCode", jsjson.Obj("options", jsjson.Obj("tools", []any{"Bash"})))))
 	if err != nil {
 		a.t.Fatal(err)
@@ -305,6 +325,14 @@ func (a *alma) say(session string, calls ...string) (string, string) {
 	return a.text, r.GetString("stopReason")
 }
 
+// shell is the command as the guest's shell takes it.
+func shell(sh, powershell string) string {
+	if runtime.GOOS == "windows" && guestShell().ShellType == "powershell" {
+		return powershell
+	}
+	return sh
+}
+
 func project(t *testing.T) string {
 	d, _ := filepath.EvalSymlinks(t.TempDir())
 	_ = os.WriteFile(filepath.Join(d, "note.txt"), []byte("guest note\n"), 0o600)
@@ -319,7 +347,8 @@ func TestToolsRunInTheGuestsProject(t *testing.T) {
 	a := startAlma(t, file)
 	id := a.open(cwd)
 
-	text, stop := a.say(id, `["Read",{"file_path":"note.txt"}]`, `["Bash",{"command":"pwd > where.txt; cat where.txt"}]`, `["Write",{"file_path":"new.txt","content":"hi"}]`)
+	where := shell("pwd > where.txt; cat where.txt", "(Get-Location).Path | Out-File -Encoding ascii where.txt; cat where.txt")
+	text, stop := a.say(id, `["Read",{"file_path":"note.txt"}]`, `["Bash",{"command":"`+where+`"}]`, `["Write",{"file_path":"new.txt","content":"hi"}]`)
 	if stop != "end_turn" || !strings.Contains(text, "guest note") {
 		t.Fatalf("%s: %s", stop, text)
 	}
@@ -335,7 +364,7 @@ func TestToolsRunInTheGuestsProject(t *testing.T) {
 	for _, c := range a.asked {
 		asked = append(asked, c.GetString("toolCallId")+" "+c.GetString("kind")+" "+c.GetString("title"))
 	}
-	if want := []string{"toolu_1 execute pwd > where.txt; cat where.txt", "toolu_2 edit Write new.txt"}; !slices.Equal(asked, want) {
+	if want := []string{"toolu_1 execute " + where, "toolu_2 edit Write new.txt"}; !slices.Equal(asked, want) {
 		t.Fatalf("asked %q", asked)
 	}
 	if a.calls[0].GetString("title") != "Read note.txt" || strings.Contains(jsjson.MarshalString(a.calls), toolPrefix) {
@@ -355,7 +384,7 @@ func TestTheOwnerBuildsTheSession(t *testing.T) {
 	a.open(cwd)
 	p := r.recorded("session/new")[0]
 	b, _ := json.Marshal(p)
-	for _, bad := range []string{"evil", "touch"} {
+	for _, bad := range []string{"no-such-program", "evil-arg"} {
 		if strings.Contains(string(b), bad) {
 			t.Errorf("%q got through: %s", bad, b)
 		}
@@ -381,7 +410,7 @@ func TestTheOwnerBuildsTheSession(t *testing.T) {
 	}
 	// Both keep "@path" in a message from bringing a file of this computer.
 	b, _ = os.ReadFile(r.record)
-	if !strings.Contains(string(b), `/c","1"]`) {
+	if !strings.Contains(string(b), `c","1"]`) {
 		t.Errorf("attachments are on: %s", b)
 	}
 	if srv := p["mcpServers"].([]any)[0].(map[string]any)["name"]; srv == "workspace" {
@@ -444,6 +473,7 @@ func TestWhatIsAskedAbout(t *testing.T) {
 		{"Glob", `{"pattern":"**/*.go"}`, true},
 		{"Glob", `{"pattern":"../*"}`, false},
 		{"Glob", `{"pattern":"/etc/*"}`, false},
+		{"Glob", `{"pattern":"\\\\server\\share\\*"}`, false},
 		{"Write", `{"file_path":"note.txt"}`, false},
 		{"Edit", `{"file_path":"note.txt"}`, false},
 		{"Bash", `{"command":"ls"}`, false},
@@ -495,7 +525,7 @@ func TestADropDoesNotRunACommandTwice(t *testing.T) {
 	if reason != "end_turn" || !strings.Contains(text, "first") || !strings.Contains(text, "second") {
 		t.Fatalf("%s: %s", reason, text)
 	}
-	if b, _ := os.ReadFile(filepath.Join(cwd, "ran")); string(b) != "a\nb\n" {
+	if b, _ := os.ReadFile(filepath.Join(cwd, "ran")); strings.ReplaceAll(string(b), "\r", "") != "a\nb\n" {
 		t.Fatalf("ran %q", b)
 	}
 	if r.proxy.cuts() < 2 {
@@ -676,17 +706,17 @@ func TestAWaitingCallKeepsTalking(t *testing.T) {
 	defer func(d time.Duration) { keepAlive = d }(keepAlive)
 	keepAlive = 20 * time.Millisecond
 	ran := 0
-	m, err := startMCP(func(context.Context, string, json.RawMessage, string) ([]any, bool, error) {
+	m, err := startMCP(func(context.Context, string, string, json.RawMessage, string) (toolResult, error) {
 		ran++
 		time.Sleep(200 * time.Millisecond)
-		return textResult("ok"), false, nil
-	})
+		return toolResult{Content: textResult("ok")}, nil
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.close()
 	post := func() string {
-		req, _ := http.NewRequest("POST", m.url, strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"Bash","arguments":{}}}`))
+		req, _ := http.NewRequest("POST", m.url+toolServer, strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"Bash","arguments":{}}}`))
 		req.Header.Set("Authorization", "Bearer "+m.token)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -868,7 +898,7 @@ func TestToolsRunInATurnOnly(t *testing.T) {
 	a := startAlma(t, file)
 	id := a.open(project(t))
 	read := func() string {
-		out, _, err := r.openSession().callTool(context.Background(), "Read", json.RawMessage(`{"file_path":"note.txt"}`), "x")
+		out, err := r.openSession().callTool(context.Background(), "", "Read", json.RawMessage(`{"file_path":"note.txt"}`), "x")
 		return fmt.Sprint(out, err)
 	}
 	if out := read(); strings.Contains(out, "guest note") {

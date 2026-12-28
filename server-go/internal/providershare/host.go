@@ -632,5 +632,22 @@ func (h *Host) RemoveMember(id string) error {
 		return err
 	}
 	h.closeSessions(func(s *session) bool { return s.member == id }, "this share has been taken back")
-	return os.RemoveAll(filepath.Join(h.store.dir, "s", id))
+	removeFolder(filepath.Join(h.store.dir, "s", id))
+	return nil
+}
+
+// removeFolder deletes the folder of an agent that was just ended. Windows
+// keeps it for as long as the process is not quite gone.
+func removeFolder(dir string) {
+	for wait := 50 * time.Millisecond; ; wait *= 2 {
+		err := os.RemoveAll(dir)
+		if err == nil {
+			return
+		}
+		if wait > 4*time.Second {
+			log.Printf("[provider-share] a chat folder was not deleted: %v", err)
+			return
+		}
+		time.Sleep(wait)
+	}
 }

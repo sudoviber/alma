@@ -83,7 +83,7 @@ Toggle individual models to control which appear in the model selector.
 
 ## Sharing Claude Code
 
-Lend the Claude Code on one computer to Alma on another, over the same network or Tailscale. Claude Code runs on the computer that shares it, with that computer's sign-in. Files and commands stay on the computer you work on, and Alma asks you there before it changes anything.
+Lend the Claude Code on one computer to Alma on another, over the same network or Tailscale. Claude Code runs on the computer that shares it, with that computer's sign-in. Files, commands, Skills and MCP servers stay on the computer you work on, and Alma asks you there before it changes anything or calls an MCP tool. On Windows and Linux, let Alma through the firewall of the computer that shares.
 
 1. On the computer that has Claude Code, open its provider, turn on **Share this Claude Code**, and invite someone. You get a link that works once, for 24 hours.
 2. On the other computer, click **+** → **Use a shared provider** and paste the link.

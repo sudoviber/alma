@@ -36,10 +36,19 @@ func toolList() []any {
 	}
 	out := make([]any, len(defs))
 	for i, d := range defs {
-		d["_meta"] = map[string]any{"anthropic/alwaysLoad": true, "anthropic/maxResultSizeChars": 500000}
-		out[i] = d
+		out[i] = wholeTool(d)
 	}
 	return out
+}
+
+func wholeTool(d map[string]any) map[string]any {
+	meta, _ := d["_meta"].(map[string]any)
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	meta["anthropic/alwaysLoad"], meta["anthropic/maxResultSizeChars"] = true, 500000
+	d["_meta"] = meta
+	return d
 }
 
 func isTool(name string) bool {

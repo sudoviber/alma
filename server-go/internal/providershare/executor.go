@@ -22,6 +22,8 @@ const (
 	maxResultText = 200_000
 )
 
+const refused = "The user does not want this to run. Stop and ask what to do instead."
+
 // approver asks the person at this computer whether a call may run.
 type approver func(ctx context.Context, name string, args *jsjson.Object, callID string) (allowed bool, why string)
 
@@ -100,7 +102,8 @@ func (e *executor) free(name string, args *jsjson.Object) bool {
 		}
 		// A pattern can lead out of the folder too.
 		if name == "Glob" {
-			if p := args.GetString("pattern"); filepath.IsAbs(p) || strings.HasPrefix(p, "~") || strings.Contains(p, "..") {
+			// "/x" is not absolute to Go on Windows, nor is "C:x".
+			if p := args.GetString("pattern"); p != "" && strings.ContainsRune(`/\~`, rune(p[0])) || filepath.VolumeName(p) != "" || strings.Contains(p, "..") {
 				return false
 			}
 		}
@@ -144,7 +147,7 @@ func (e *executor) run(ctx context.Context, name string, args *jsjson.Object, ca
 	if !free {
 		if ok, why := e.approve(ctx, name, args, callID); !ok {
 			if why == "" {
-				why = "The user does not want this to run. Stop and ask what to do instead."
+				why = refused
 			}
 			return fail(why)
 		}

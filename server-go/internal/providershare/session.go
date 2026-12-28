@@ -30,7 +30,7 @@ import (
 //	  stop                                    (notification) stops the turn
 //	owner → guest
 //	  update  {update}                        (notification) what the agent says and does
-//	  tool    {id, name, args, call}          run a tool; answers {content, isError}
+//	  tool    {id, server, name, args, call}  run a tool, of an MCP server when one is named; answers {content, isError}
 //	  cancel  {id}                            (notification) stop that tool
 //	  ask     {...}                           the agent's question to the person
 const (
@@ -56,6 +56,8 @@ type Facts struct {
 	Date     string   `json:"date"`
 	// Instructions are the project's CLAUDE.md and the like, in full.
 	Instructions []Instruction `json:"instructions,omitempty"`
+	// Missing are the person's MCP servers that did not start.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // Instruction is one instruction file.
@@ -69,6 +71,8 @@ type startParams struct {
 	System string `json:"system"`
 	Resume string `json:"resume"`
 	Model  string `json:"model"`
+	// Servers are the guest's MCP servers. They stay on his computer.
+	Servers []Server `json:"servers,omitempty"`
 }
 
 // Launch is how the owner's Alma starts Claude Code for itself.
@@ -93,7 +97,7 @@ type session struct {
 	dir      string
 	cwd      string // the guest's
 	toolSeq  int
-	started  bool
+	starting bool
 	prompts  int    // under way
 	resuming string // the chat it goes on with
 	closed   bool
@@ -229,12 +233,22 @@ func jsonInner(p string) string {
 
 func (s *session) start(ctx context.Context, m member, p startParams) (any, error) {
 	s.mu.Lock()
-	if s.started || s.closed {
+	if s.starting || s.prompts > 0 || s.closed {
 		s.mu.Unlock()
-		return nil, errors.New("this chat has already started")
+		return nil, errors.New("this chat is busy")
 	}
-	s.started, s.cwd = true, p.Facts.Cwd
+	// The guest's Alma may open its chat again, with other MCP servers.
+	agent, old := s.agent, s.mcp
+	s.agent, s.conn, s.mcp, s.id, s.cards = nil, nil, nil, "", map[string]string{}
+	s.starting, s.cwd = true, p.Facts.Cwd
 	s.mu.Unlock()
+	defer func() { s.mu.Lock(); s.starting = false; s.mu.Unlock() }()
+	if agent != nil {
+		s.h.cfg.Dispose(agent)
+	}
+	if old != nil {
+		old.close()
+	}
 	if len(m.Models) == 0 {
 		return nil, errors.New("this share offers no model")
 	}
@@ -281,7 +295,11 @@ func (s *session) start(ctx context.Context, m member, p startParams) (any, erro
 	maps.Copy(env, profile)
 	maps.Copy(env, agentEnv)
 
-	mcp, err := startMCP(s.callTool)
+	servers, err := guestTools(p.Servers)
+	if err != nil {
+		return nil, err
+	}
+	mcp, err := startMCP(s.callTool, servers)
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +322,12 @@ func (s *session) start(ctx context.Context, m member, p startParams) (any, erro
 	}
 	go func() {
 		<-conn.Done()
+		s.mu.Lock()
+		current := s.conn == conn
+		s.mu.Unlock()
+		if !current { // opened again since
+			return
+		}
 		s.close(websocket.StatusCode(closeAgentGone), "Claude Code ended")
 	}()
 
@@ -357,6 +381,12 @@ func (s *session) start(ctx context.Context, m member, p startParams) (any, erro
 	case <-sctx.Done():
 		return nil, sctx.Err()
 	}
+	select { // the guest's servers are no reason to give the chat up
+	case <-mcp.all:
+	case <-time.After(20 * time.Second):
+		log.Printf("[provider-share] Claude Code has not asked every MCP server for its tools")
+	case <-sctx.Done():
+	}
 	opts, _ := resp.Get("configOptions")
 	return jsjson.Obj("sessionId", id, "configOptions", sharedOptions(opts, m)), nil
 }
@@ -387,16 +417,20 @@ var agentTools = []any{"AskUserQuestion", "WebSearch", "TodoWrite", "TaskCreate"
 
 // sessionParams is session/new's params, every one of them ours.
 func (s *session) sessionParams(m member, p startParams, work string, mcp *mcpEndpoint) *jsjson.Object {
+	auth := []any{jsjson.Obj("name", "Authorization", "value", "Bearer "+mcp.token)}
+	servers := []any{jsjson.Obj("type", "http", "name", toolServer, "url", mcp.url+toolServer, "headers", auth)}
+	for _, x := range p.Servers {
+		servers = append(servers, jsjson.Obj("type", "http", "name", x.Name, "url", mcp.url+x.Name, "headers", auth))
+	}
 	models := make([]any, len(m.Models))
 	for i, x := range m.Models {
 		models[i] = x.ID
 	}
 	return jsjson.Obj(
 		"cwd", work,
-		"mcpServers", []any{jsjson.Obj("type", "http", "name", toolServer, "url", mcp.url,
-			"headers", []any{jsjson.Obj("name", "Authorization", "value", "Bearer "+mcp.token)})},
+		"mcpServers", servers,
 		"_meta", jsjson.Obj(
-			"systemPrompt", jsjson.Obj("append", p.Facts.note()+"\n\n"+p.System),
+			"systemPrompt", jsjson.Obj("append", p.note()+"\n\n"+p.System),
 			"claudeCode", jsjson.Obj("options", jsjson.Obj(
 				"tools", agentTools,
 				"disallowedTools", []any{"Bash", "BashOutput", "KillShell", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit",
@@ -418,7 +452,8 @@ func (s *session) sessionParams(m member, p startParams, work string, mcp *mcpEn
 }
 
 // note is the part of the system prompt that says where the work is.
-func (f Facts) note() string {
+func (p startParams) note() string {
+	f := p.Facts
 	var b strings.Builder
 	b.WriteString("# Where you work\n\nThe project is on another computer than the one you run on. " +
 		"The tools of the " + toolServer + " server (" + toolPrefix + "Read, Write, Edit, Bash, BashOutput, KillShell, Glob, Grep) work there, " +
@@ -435,6 +470,19 @@ func (f Facts) note() string {
 			b.WriteString(", on branch " + f.Branch)
 		}
 		b.WriteString("\n")
+	}
+	if len(p.Servers) > 0 {
+		b.WriteString("\nThe other MCP servers you have (")
+		for i, x := range p.Servers {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(x.Name)
+		}
+		b.WriteString(") run on the project's computer too: a path given to them is one there.\n")
+	}
+	if len(f.Missing) > 0 {
+		fmt.Fprintf(&b, "\nThese MCP servers of the user did not start, so you do not have them. Say so if they are needed: %q\n", f.Missing)
 	}
 	if len(f.Instructions) > 0 {
 		b.WriteString("\n# The project's instructions\n\nThey override the defaults; follow them.\n")
@@ -686,7 +734,10 @@ func (s *session) onAgentRequest(ctx context.Context, method string, params any)
 	case "session/request_permission":
 		// Whether a forwarded tool may run is asked where it runs. Anything
 		// else that needs a permission would act on this computer.
-		return answerPermission(p), nil
+		s.mu.Lock()
+		mcp := s.mcp
+		s.mu.Unlock()
+		return answerPermission(p, mcp), nil
 	case "elicitation/create":
 		if p == nil {
 			break
@@ -698,7 +749,7 @@ func (s *session) onAgentRequest(ctx context.Context, method string, params any)
 	return nil, acp.MethodNotFound(method)
 }
 
-func answerPermission(p *jsjson.Object) *jsjson.Object {
+func answerPermission(p *jsjson.Object, mcp *mcpEndpoint) *jsjson.Object {
 	str := func(o *jsjson.Object, path ...string) string {
 		for _, k := range path[:len(path)-1] {
 			v, _ := o.Get(k)
@@ -710,9 +761,8 @@ func answerPermission(p *jsjson.Object) *jsjson.Object {
 	if name == "" {
 		name = str(p, "toolCall", "title")
 	}
-	name, ours := strings.CutPrefix(name, toolPrefix)
 	want := "reject_once"
-	if ours && isTool(name) || name == "WebSearch" {
+	if name == "WebSearch" || mcp.serves(name) {
 		want = "allow_once"
 	}
 	v, _ := p.Get("options")
@@ -726,9 +776,10 @@ func answerPermission(p *jsjson.Object) *jsjson.Object {
 }
 
 // callTool runs one of the agent's calls on the guest's computer.
-func (s *session) callTool(ctx context.Context, name string, args json.RawMessage, callID string) ([]any, bool, error) {
+func (s *session) callTool(ctx context.Context, server, name string, args json.RawMessage, callID string) (toolResult, error) {
+	var out toolResult
 	if _, err := s.allowed(ctx); err != nil {
-		return nil, true, err
+		return out, err
 	}
 	s.mu.Lock()
 	s.toolSeq++
@@ -739,21 +790,14 @@ func (s *session) callTool(ctx context.Context, name string, args json.RawMessag
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
-	v, err := s.peer.SendRequest(ctx, msgTool, jsjson.Obj("id", id, "name", name, "args", args, "call", callID))
+	v, err := s.peer.SendRequest(ctx, msgTool, jsjson.Obj("id", id, "server", server, "name", name, "args", args, "call", callID))
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, true, errors.New("the call was stopped")
+			return out, errors.New("the call was stopped")
 		}
-		return nil, true, fmt.Errorf("the project's computer did not answer: %s", errorText(err))
+		return out, fmt.Errorf("the project's computer did not answer: %s", errorText(err))
 	}
-	var out struct {
-		Content []any `json:"content"`
-		IsError bool  `json:"isError"`
-	}
-	if err := into(v, &out); err != nil {
-		return nil, true, err
-	}
-	return out.Content, out.IsError, nil
+	return out, into(v, &out)
 }
 
 // close ends the chat: the agent and everything it started, and the link.

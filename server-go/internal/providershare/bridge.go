@@ -36,6 +36,7 @@ type bridge struct {
 	session  string
 	early    []any // updates that came before the chat had its id
 	exec     *executor
+	servers  *guestServers // the person's MCP servers
 	running  map[int]context.CancelFunc
 	stopped  map[int]bool // cancelled before they began
 	turns    int          // messages of Alma's under way
@@ -57,6 +58,12 @@ func RunBridge(file string, in io.Reader, out io.Writer) error {
 	}
 	b := &bridge{joined: j, client: pinned(j.Pin), link: newLink(), name: randomText(16), running: map[int]context.CancelFunc{}, stopped: map[int]bool{}, ended: make(chan struct{}), ready: make(chan struct{})}
 	defer turns.KillShells()
+	defer func() {
+		b.mu.Lock()
+		g := b.servers
+		b.mu.Unlock()
+		g.close()
+	}()
 	b.peer = acp.NewConnection(b.link, b.link, b.onPeerRequest, b.onPeerNote)
 	b.acp = acp.NewConnection(in, out, b.onAlmaRequest, b.onAlmaNote)
 	close(b.ready)
@@ -115,7 +122,7 @@ func unreachable(who string, met, stranger bool) error {
 	if met {
 		return fmt.Errorf("%s is there, but its Alma does not answer. A firewall on it may be holding Alma back: allow Alma there (on a Mac: System Settings > Network > Firewall), then try again", who)
 	}
-	return fmt.Errorf("%s cannot be reached. Check that it is on, that sharing is on in its Alma, and that both computers are on the same network or on Tailscale", who)
+	return fmt.Errorf("%s cannot be reached. Check that it is on, that sharing is on in its Alma, that both computers are on the same network or on Tailscale, and that no firewall on it holds Alma back", who)
 }
 
 // refusal is an answer that trying again would not change.
@@ -313,10 +320,22 @@ func (b *bridge) start(ctx context.Context, p *jsjson.Object, resume string) (an
 		system = sp.GetString("append")
 	}
 	ex := newExecutor(cwd, more, b.approve)
+	v, _ := p.Get("mcpServers")
+	entries, _ := v.([]any)
+	// Alma opens a chat again in the same agent when it gets its first MCP
+	// tools: the servers are started anew, as Claude Code would.
 	b.mu.Lock()
-	b.exec = ex
+	old := b.servers
+	b.servers, b.session, b.early = nil, "", nil
 	b.mu.Unlock()
-	resp, err := b.ask(ctx, msgStart, startParams{Facts: gatherFacts(ctx, cwd, more, ex.tools.Shell.Shell), System: system, Resume: resume})
+	old.close()
+	servers := openServers(cwd, entries)
+	b.mu.Lock()
+	b.exec, b.servers = ex, servers
+	b.mu.Unlock()
+	facts := gatherFacts(ctx, cwd, more, ex.tools.Shell.Shell)
+	facts.Missing = servers.missing
+	resp, err := b.ask(ctx, msgStart, startParams{Facts: facts, System: system, Resume: resume, Servers: servers.list})
 	if err != nil {
 		return nil, err
 	}
@@ -362,6 +381,28 @@ func (b *bridge) approve(ctx context.Context, name string, args *jsjson.Object, 
 	return outcome.GetString("outcome") == "selected" && outcome.GetString("optionId") == "allow", ""
 }
 
+// serverCall runs a tool of one of the person's MCP servers. Each call is asked
+// about, as Claude Code asks: what such a tool does only its server knows.
+func (b *bridge) serverCall(ctx context.Context, g *guestServers, server, tool string, args *jsjson.Object, callID string) toolResult {
+	fail := func(msg string) toolResult { return toolResult{Content: textResult(msg), IsError: true} }
+	if g == nil || !g.has(server, tool) {
+		return fail("Unknown tool: " + server + " " + tool)
+	}
+	if args == nil {
+		args = jsjson.NewObject()
+	}
+	if ok, why := b.approve(ctx, "mcp__"+server+"__"+tool, args, callID); !ok {
+		if why == "" {
+			why = refused
+		}
+		return fail(why)
+	}
+	if ctx.Err() != nil {
+		return fail("The call was stopped before it ran.")
+	}
+	return g.call(ctx, server, tool, args)
+}
+
 // ---- the other computer's side ----
 
 func (b *bridge) onPeerNote(_ context.Context, method string, params any) error {
@@ -403,7 +444,7 @@ func (b *bridge) onPeerRequest(ctx context.Context, method string, params any) (
 		ctx, stop := context.WithCancel(ctx)
 		defer stop()
 		b.mu.Lock()
-		ex, gone := b.exec, b.stopped[id] || b.why != nil || !b.open
+		ex, servers, gone := b.exec, b.servers, b.stopped[id] || b.why != nil || !b.open
 		delete(b.stopped, id)
 		b.running[id] = stop
 		b.mu.Unlock()
@@ -417,8 +458,11 @@ func (b *bridge) onPeerRequest(ctx context.Context, method string, params any) (
 		if callID == "" {
 			callID = "share-" + strconv.Itoa(id)
 		}
+		if server := p.GetString("server"); server != "" {
+			return b.serverCall(ctx, servers, server, p.GetString("name"), args, callID), nil
+		}
 		content, isError := ex.run(ctx, p.GetString("name"), args, callID)
-		return jsjson.Obj("content", content, "isError", isError), nil
+		return toolResult{Content: content, IsError: isError}, nil
 	case msgAsk:
 		b.mu.Lock()
 		open := b.open
