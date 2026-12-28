@@ -31,6 +31,7 @@ var edApps = []edApp{
 	{"windsurf", "Windsurf", "Windsurf", "windsurf"},
 	{"vscode-insiders", "VS Code Insiders", "Visual Studio Code - Insiders", "code-insiders"},
 	{"sublime", "Sublime Text", "Sublime Text", "subl"},
+	{"winc", "Winc", "winc", "winc"},
 	{"xcode", "Xcode", "Xcode", ""},
 }
 
@@ -111,6 +112,7 @@ var edWinExes = map[string]string{
 	"vscode-insiders": "Code - Insiders.exe",
 	"cursor":          "Cursor.exe",
 	"windsurf":        "Windsurf.exe",
+	"winc":            "winc.exe",
 }
 
 // edProgram is the program that opens a file in e on goos, "" when e is

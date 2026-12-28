@@ -563,7 +563,7 @@ func edAtCommand(goos, id, path string, line, col int) (argv []string, u string)
 	if col > 0 {
 		loc += ":" + strconv.Itoa(col)
 	}
-	scheme := map[string]string{"vscode": "vscode", "cursor": "cursor", "windsurf": "windsurf", "vscode-insiders": "vscode-insiders"}[id]
+	scheme := map[string]string{"vscode": "vscode", "cursor": "cursor", "windsurf": "windsurf", "vscode-insiders": "vscode-insiders", "winc": "winc"}[id]
 	if goos == "darwin" {
 		if scheme == "" {
 			return nil, ""

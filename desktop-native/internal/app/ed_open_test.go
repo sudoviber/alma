@@ -34,11 +34,13 @@ func edStubs(t *testing.T, cli map[string]string, files ...string) {
 func TestEdAtCommand(t *testing.T) {
 	const vsWin = `C:\Users\x\AppData\Local\Programs\Microsoft VS Code`
 	const cursorWin = `C:\Users\x\AppData\Local\Programs\cursor`
+	const wincWin = `C:\Users\x\AppData\Local\Programs\winc`
 	edStubs(t, map[string]string{
 		"code":   vsWin + `\bin\code.cmd`,
 		"cursor": cursorWin + `\resources\app\bin\cursor.cmd`,
 		"zed":    `C:\Users\x\AppData\Local\Programs\Zed\bin\zed.exe`,
-	}, vsWin+`\Code.exe`, cursorWin+`\Cursor.exe`)
+		"winc":   wincWin + `\bin\winc.cmd`,
+	}, vsWin+`\Code.exe`, cursorWin+`\Cursor.exe`, wincWin+`\winc.exe`)
 	for _, c := range []struct {
 		goos, id, path string
 		line, col      int
@@ -48,11 +50,13 @@ func TestEdAtCommand(t *testing.T) {
 		// macOS keeps the editor's URL, through open.
 		{"darwin", "vscode", "/p/a.go", 42, 3, []string{"open", "vscode://file/p/a.go:42:3"}, ""},
 		{"darwin", "zed", "/p/a.go", 42, 0, nil, ""},
+		{"darwin", "winc", "/p/a.go", 42, 3, []string{"open", "winc://file/p/a.go:42:3"}, ""},
 		// Windows: Code.exe beside bin\code.cmd, Cursor.exe up from
 		// resources\app\bin; Zed's program as it is.
 		{"windows", "vscode", `C:\p\a.go`, 42, 3, []string{vsWin + `\Code.exe`, "--goto", `C:\p\a.go:42:3`}, ""},
 		{"windows", "cursor", `C:\p\a.go`, 7, 0, []string{cursorWin + `\Cursor.exe`, "--goto", `C:\p\a.go:7`}, ""},
 		{"windows", "zed", `C:\p\a.go`, 7, 0, []string{`C:\Users\x\AppData\Local\Programs\Zed\bin\zed.exe`, `C:\p\a.go:7`}, ""},
+		{"windows", "winc", `C:\p\a.go`, 42, 3, []string{wincWin + `\winc.exe`, "--goto", `C:\p\a.go:42:3`}, ""},
 		// An editor whose program isn't found: its URL, by ShellExecute.
 		{"windows", "windsurf", `C:\p\a.go`, 7, 0, nil, "windsurf://file/C:/p/a.go:7"},
 		// Linux: the command, --goto.
@@ -88,7 +92,7 @@ func TestEdProgramWindows(t *testing.T) {
 		{"windows", edApps[5], `C:\Sublime\subl.exe`},
 		{"windows", edApps[3], `C:\W\bin\windsurf.cmd`}, // no Windsurf.exe found: the command, without a console (edNoConsole)
 		{"windows", edApps[0], ""},                      // Cursor isn't here
-		{"windows", edApps[6], ""},                      // Xcode has no command
+		{"windows", edApps[7], ""},                      // Xcode has no command
 	} {
 		if got := edProgram(c.goos, c.e); got != c.want {
 			t.Errorf("%s %s = %q; want %q", c.goos, c.e.id, got, c.want)
