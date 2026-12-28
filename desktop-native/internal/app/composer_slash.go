@@ -184,7 +184,7 @@ func (a *App) cmpSlashRefresh(key, text string) *cmpSlashState {
 			continue
 		}
 		sc := ux26SkillScore(sk.Name, sk.Description, search, lower) // ux26_slashq.go
-		if sc < 0 {
+		if sc < 0 || tkSlashListsSkill(s.items[own:skStart], sk.Name, sk.Description) {
 			continue
 		}
 		s.items = append(s.items, cmpSlashItem{kind: cmpSlashSkill, id: sk.ID, name: sk.Name, label: "/skills:" + sk.Name, desc: strings.Join(strings.Fields(sk.Description), " ")})

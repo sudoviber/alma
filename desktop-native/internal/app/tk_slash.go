@@ -113,6 +113,27 @@ func (a *App) tkSlashItems(items []cmpSlashItem, key, search, lower string) []cm
 	return items
 }
 
+// tkSlashListsSkill reports whether the ACP agent's commands in items have
+// this skill already. Claude Code lists the skills of ~/.claude/skills among
+// its commands, and Alma reads the same folder: each was in the menu twice.
+// The name alone does not tell, as an agent's own command can share it with
+// another skill (Claude Code has a deep-research of its own); the description
+// has to be the skill's too, to which Claude Code adds where it comes from,
+// " (user)". Codex lists a skill as "$name".
+func tkSlashListsSkill(items []cmpSlashItem, name, desc string) bool {
+	for _, it := range items {
+		if it.kind != cmpSlashACP || !strings.EqualFold(strings.TrimPrefix(it.name, "$"), name) {
+			continue
+		}
+		d := strings.Join(strings.Fields(desc), " ")
+		rest, ok := strings.CutPrefix(it.desc, d)
+		if ok && d != "" && (rest == "" || strings.HasPrefix(rest, " (") && strings.HasSuffix(rest, ")")) {
+			return true
+		}
+	}
+	return false
+}
+
 // tkSlashPick is handleSlashSelect for an ACP or a plugin command. ok is
 // false for the other kinds.
 func (a *App) tkSlashPick(it cmpSlashItem, base string) (string, bool) {
