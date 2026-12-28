@@ -1574,6 +1574,8 @@
       "acpProviderDesc": "Codex CLI veya Gemini CLI gibi yapılandırılmış bir ACP sağlayıcı kullan.",
       "manageProviders": "Sağlayıcıları Yönet",
       "editor": "Çalışma Alanlarını Burada Aç",
+      "editorChoose": "Uygulama seç…",
+      "editorNotApp": "{{name}} açılabilir bir uygulama değil",
       "noAcpProviders": "Henüz ACP sağlayıcı yapılandırılmadı."
     },
     "agents": {

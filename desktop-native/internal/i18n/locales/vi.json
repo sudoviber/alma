@@ -1573,6 +1573,8 @@
             "acpProviderDesc": "Dùng nhà cung cấp ACP đã cấu hình như Codex CLI hoặc Gemini CLI.",
             "manageProviders": "Quản lý nhà cung cấp",
             "editor": "Mở không gian làm việc trong",
+            "editorChoose": "Chọn ứng dụng…",
+            "editorNotApp": "{{name}} không phải là ứng dụng có thể mở",
             "noAcpProviders": "Chưa cấu hình nhà cung cấp ACP nào."
         },
         "agents": {

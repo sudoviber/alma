@@ -1577,6 +1577,8 @@
             "acpProviderDesc": "Use a configured ACP provider such as Codex CLI or Gemini CLI.",
             "manageProviders": "Manage providers",
             "editor": "Open workspaces in",
+            "editorChoose": "Choose app…",
+            "editorNotApp": "{{name}} isn't an app that can be opened",
             "noAcpProviders": "No ACP providers configured yet."
         },
         "agents": {

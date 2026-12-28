@@ -35,7 +35,7 @@ import { CodexSessionFinder, codexHomes, type CodexSessionMiss } from './codex-s
 import { agyPastSessions, claudePastSessions, codexPastSessions, isPastId, pastChats } from './past-sessions';
 import { isPiAgent, ompSessionAsPi, ompTitle, PiSessionFinder, piReportSeq, piSessionReport, piSessionTitle, heldPiSession, parseLsofFiles } from './pi-session';
 import { agyHistoryCopy, isAgyHistoryCopy } from './agy-history';
-import { OpencodeTabStarts, opencodeHistoryCopy, opencodeSessionsFor, opencodeTitleMatches } from './opencode-history';
+import { OpencodeTabStarts, opencodeHistoryCopy, opencodeSessionsFor, opencodeSessionsNamed, opencodeTitleMatches, type OpencodeSessionCandidate } from './opencode-history';
 import { grokHistoryCopy, grokSessionTitle, grokSessionsFor } from './grok-history';
 import { AgySessions, agyConversations, agyDataDirs, agyIndexEntry, agySessionTitle, findAgyTranscript } from './agy-session';
 import { listFolders, makeFolder, paneFilePath, withTypedFolder, wslFolderHere, wslGuestFolder } from './files';
@@ -953,7 +953,8 @@ export class HerdrService {
     private followedTimer: NodeJS.Timeout | null = null;
     /** When each pane's OpenCode started: its session is one worked on since (opencode-history.ts). */
     private readonly opencodeStarts = new OpencodeTabStarts();
-    private readonly opencodeClaims = new Map<string, { cwdKey: string; sessionId: string }>();
+    /** `away`: a session of another folder than the pane's. */
+    private readonly opencodeClaims = new Map<string, { cwdKey: string; sessionId: string; away?: boolean }>();
     private readonly grokStarts = new OpencodeTabStarts(Date.now(), 15_000, 2_000, 'grok');
     private readonly grokClaims = new Map<string, { cwdKey: string; sessionId: string }>();
     private sessionRepairTriedAt = 0;
@@ -1293,7 +1294,7 @@ export class HerdrService {
     /**
      * Matches an OpenCode pane to its session without cross-talk when several
      * local OpenCode panes share a folder:
-     * 1. Unique `OC | <title>` match against unclaimed sessions.
+     * 1. Unique `OC | <title>` match against unclaimed sessions, of this folder first, then of any other.
      * 2. Solo pane in the folder claims the newest unclaimed session >= since.
      * 3. A pane with an existing claim keeps it even after another OpenCode tab opens.
      * 4. An unsettled pane in a shared folder claims the newest unclaimed session >= since
@@ -1331,22 +1332,25 @@ export class HerdrService {
         const rawPrev = this.opencodeClaims.get(paneId);
         const prev = rawPrev && rawPrev.cwdKey === wantKey ? rawPrev : undefined;
         const cands = opencodeSessionsFor(cwd, 0);
-        const candExists = (id: string) => cands.some(c => c.id === id);
+        const prevExists = !!prev?.away || !cands.length || cands.some(c => c.id === prev?.sessionId);
 
-        if (title) {
-            const titleHits = cands.filter(c => (!taken.has(c.id) || c.id === prev?.sessionId) && opencodeTitleMatches(title, c.title));
-            if (titleHits.length === 1) {
-                this.opencodeClaims.set(paneId, { cwdKey: wantKey, sessionId: titleHits[0].id });
-                return titleHits[0].id;
-            }
-            if (titleHits.length > 1) {
-                if (prev && titleHits.some(c => c.id === prev.sessionId)) return prev.sessionId;
-                const recent = titleHits.filter(c => c.timeUpdated >= since);
-                if (recent.length === 1) {
-                    this.opencodeClaims.set(paneId, { cwdKey: wantKey, sessionId: recent[0].id });
-                    return recent[0].id;
-                }
-            }
+        // The session a title names: of this folder, else of any other
+        // (`opencode -s`, /open and the session list show those too; X:
+        // @elespitter). Several in other folders and none to tell by: no
+        // session rather than a wrong one.
+        const named = (list: OpencodeSessionCandidate[], away: boolean): { id: string | null; hits: number } => {
+            const hits = list.filter(c => (!taken.has(c.id) || c.id === prev?.sessionId) && opencodeTitleMatches(title, c.title));
+            if (hits.length > 1 && prev && hits.some(c => c.id === prev.sessionId)) return { id: prev.sessionId, hits: hits.length };
+            const left = hits.length > 1 ? hits.filter(c => c.timeUpdated >= since) : hits;
+            if (left.length !== 1) return { id: null, hits: hits.length };
+            this.opencodeClaims.set(paneId, { cwdKey: wantKey, sessionId: left[0].id, away });
+            return { id: left[0].id, hits: hits.length };
+        };
+        const here = named(cands, false);
+        if (here.id) return here.id;
+        if (!here.hits) {
+            const elsewhere = named(opencodeSessionsNamed(title), true);
+            if (elsewhere.hits) return elsewhere.id;
         }
 
         if (peers.length === 0) {
@@ -1355,13 +1359,13 @@ export class HerdrService {
                 this.opencodeClaims.set(paneId, { cwdKey: wantKey, sessionId: best.id });
                 return best.id;
             }
-            if (prev && !authTaken.has(prev.sessionId) && (cands.length === 0 || candExists(prev.sessionId))) {
+            if (prev && !authTaken.has(prev.sessionId) && prevExists) {
                 return prev.sessionId;
             }
             return null;
         }
 
-        if (prev && !authTaken.has(prev.sessionId) && (cands.length === 0 || candExists(prev.sessionId))) {
+        if (prev && !authTaken.has(prev.sessionId) && prevExists) {
             return prev.sessionId;
         }
 
@@ -3958,12 +3962,12 @@ export class HerdrService {
      * Opens a terminal in `tabId`'s workspace when that tab is its last, so
      * closing it leaves the workspace on the list (keep-workspace.ts).
      */
-    private async keepWorkspace(tabId: string): Promise<void> {
+    private async keepWorkspace(tabId: string, far = false): Promise<void> {
         const snap = this.hub.currentSnapshot();
         const keep = keepWorkspaceParams(snap, tabId, null);
         if (!keep) return;
         const folder = listWorkspaces(snap).find(w => w.workspace_id === keep.workspace_id)?.folder;
-        if (folder) keep.cwd = wslFolderHere(folder) ?? folder;
+        if (folder) keep.cwd = (!far && wslFolderHere(folder)) || folder;
         await this.call('tab.create', keep);
     }
 
@@ -3977,14 +3981,16 @@ export class HerdrService {
     async deletePane(paneId: string, sessionRecord: boolean): Promise<{ removed: string[] }> {
         const p = this.paneSession(paneId) as (PaneSession & { tab_id: string }) | null;
         if (!p) throw new HerdrRpcError('not_found', `no herdr chat ${paneId}`);
-        if (this.elsewhere(paneId)) throw new HerdrRpcError('unsupported', 'chats on another computer are deleted there');
+        // Its agent runs on another computer: it closes there, the folder kept
+        // open is that computer's, and its session's record isn't in this one's.
+        const far = !!this.elsewhere(paneId);
         const agent = p.agent === 'omp' ? 'omp' : (p.agent_session?.agent ?? p.agent ?? null);
         const session = p.agent_session?.value || this.sleep.get(paneId)?.agent_session.value || '';
         const snap = this.hub.currentSnapshot() as { panes?: (PaneSession & { tab_id: string })[] } | null;
         const others = (snap?.panes ?? []).filter(q => q.tab_id === p.tab_id && q.pane_id !== paneId);
         this.closing.add(paneId);
         try {
-            if (!others.length) await this.keepWorkspace(p.tab_id);
+            if (!others.length) await this.keepWorkspace(p.tab_id, far);
             await this.call(others.length ? 'pane.close' : 'tab.close', others.length ? { pane_id: paneId } : { tab_id: p.tab_id });
         } finally {
             setTimeout(() => this.closing.delete(paneId), 30_000).unref();
@@ -4007,7 +4013,7 @@ export class HerdrService {
         this.hub.kick();
         this.archiveChanged();
         let removed: string[] = [];
-        if (sessionRecord && session && hasSessionRecord(agent)) {
+        if (sessionRecord && !far && session && hasSessionRecord(agent)) {
             // The agent writes its session as it quits: wait for it to be gone.
             await new Promise(r => setTimeout(r, 1_500));
             removed = deleteSessionRecord(agent, session, { claude: await this.claudeConfigDirs(), agy: agyDataDirs(), home: os.homedir() });

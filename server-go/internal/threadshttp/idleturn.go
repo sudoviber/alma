@@ -24,9 +24,9 @@ func (s *Service) ScheduleSendTitle(ctx context.Context, threadID string, msg an
 }
 
 // ReviveOnSend is the step after a send's user message is saved: an
-// archived chat comes back (revivePatch: the status it was archived from,
-// else inbox; metadata only, updated_at kept), then thread_updated with
-// the row either way. false: the thread could not be read or written.
+// archived chat comes back, and one marked Done is open again (revivePatch;
+// metadata only, updated_at kept), then thread_updated with the row either
+// way. false: the thread could not be read or written.
 func (s *Service) ReviveOnSend(ctx context.Context, threadID string) bool {
 	db, err := s.db()
 	if err != nil || threadID == "" {
@@ -58,20 +58,25 @@ func (s *Service) ReviveOnSend(ctx context.Context, threadID string) bool {
 }
 
 // revivePatch is thread-auto-archive.ts revivePatch: nil when the thread
-// is not archived.
+// is neither archived nor done.
 func revivePatch(metadata any) *jsonx.Object {
 	meta, ok := jsonx.AsObject(metadata)
 	if !ok {
 		return nil
 	}
-	if st, _ := meta.Val("gtdStatus").(string); st != "archived" {
+	p := jsonx.NewObject()
+	st, _ := meta.Val("gtdStatus").(string)
+	if st == "done" {
+		p.Set("gtdStatus", "inbox")
+		return p
+	}
+	if st != "archived" {
 		return nil
 	}
 	from := "inbox"
-	if f, ok := meta.Val("archivedFrom").(string); ok && f != "" && f != "archived" {
+	if f, ok := meta.Val("archivedFrom").(string); ok && f != "" && f != "archived" && f != "done" {
 		from = f
 	}
-	p := jsonx.NewObject()
 	p.Set("gtdStatus", from)
 	p.Set("archivedFrom", nil)
 	return p

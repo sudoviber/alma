@@ -978,18 +978,7 @@ func (h *serverBotHost) DeleteThread(ctx context.Context, threadID string) error
 	if db == nil {
 		return errors.New("Database not initialized")
 	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM "chat_messages" WHERE "thread_id" = ?`, threadID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM "chat_threads" WHERE "id" = ?`, threadID); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
+	if err := threadshttp.DeleteThreadForGood(ctx, db, threadID); err != nil {
 		return err
 	}
 	if h.s.Threads != nil {

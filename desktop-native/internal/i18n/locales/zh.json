@@ -1575,6 +1575,8 @@
             "acpProviderDesc": "使用已配置的 ACP provider，例如 Codex CLI 或 Gemini CLI。",
             "manageProviders": "管理 Providers",
             "editor": "用以下应用打开工作区",
+            "editorChoose": "选择应用…",
+            "editorNotApp": "{{name}} 不是可以打开的应用",
             "noAcpProviders": "还没有配置 ACP provider。"
         },
         "agents": {

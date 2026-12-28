@@ -26,6 +26,8 @@ func TestRevivePatch(t *testing.T) {
 		{obj(`{"gtdStatus":"archived","archivedFrom":"archived"}`), `{"gtdStatus":"inbox","archivedFrom":null}`},
 		{obj(`{"gtdStatus":"archived","archivedFrom":""}`), `{"gtdStatus":"inbox","archivedFrom":null}`},
 		{obj(`{"gtdStatus":"archived","archivedFrom":7}`), `{"gtdStatus":"inbox","archivedFrom":null}`},
+		{obj(`{"gtdStatus":"archived","archivedFrom":"done"}`), `{"gtdStatus":"inbox","archivedFrom":null}`},
+		{obj(`{"gtdStatus":"done","labelIds":["x"]}`), `{"gtdStatus":"inbox"}`},
 	} {
 		p := revivePatch(c.meta)
 		got := ""

@@ -1672,6 +1672,8 @@
             "acpProviderDesc": "Codex CLI や Gemini CLI など、設定済みの ACP provider を使います。",
             "manageProviders": "Providers を管理",
             "editor": "ワークスペースを開くアプリ",
+            "editorChoose": "アプリを選択…",
+            "editorNotApp": "{{name}} は開けるアプリではありません",
             "noAcpProviders": "ACP provider はまだ設定されていません。"
         },
         "channels": {

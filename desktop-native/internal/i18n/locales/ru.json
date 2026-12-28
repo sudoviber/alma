@@ -1583,6 +1583,8 @@
             "acpProviderDesc": "Использовать настроенного ACP-провайдера, например Codex CLI или Gemini CLI.",
             "manageProviders": "Управление провайдерами",
             "editor": "Где открывать рабочие папки",
+            "editorChoose": "Выбрать приложение…",
+            "editorNotApp": "{{name}} не является приложением, которое можно открыть",
             "noAcpProviders": "ACP-провайдеры пока не настроены."
         },
         "agents": {

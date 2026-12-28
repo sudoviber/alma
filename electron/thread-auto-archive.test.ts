@@ -144,7 +144,9 @@ describe('sweepInactiveThreads', () => {
 describe('revivePatch', () => {
     it('a new message brings an archived chat back to the status it had, else inbox', () => {
         expect(revivePatch({ gtdStatus: 'archived', archivedFrom: 'inbox' })).toEqual({ gtdStatus: 'inbox', archivedFrom: null });
-        expect(revivePatch({ gtdStatus: 'archived', archivedFrom: 'done' })).toEqual({ gtdStatus: 'done', archivedFrom: null });
+        expect(revivePatch({ gtdStatus: 'archived', archivedFrom: 'todo' })).toEqual({ gtdStatus: 'todo', archivedFrom: null });
+        expect(revivePatch({ gtdStatus: 'archived', archivedFrom: 'done' })).toEqual({ gtdStatus: 'inbox', archivedFrom: null });
+        expect(revivePatch({ gtdStatus: 'done', labelIds: ['x'] })).toEqual({ gtdStatus: 'inbox' });
         expect(revivePatch({ gtdStatus: 'archived' })).toEqual({ gtdStatus: 'inbox', archivedFrom: null });
         expect(revivePatch({ gtdStatus: 'archived', archivedFrom: '' })).toEqual({ gtdStatus: 'inbox', archivedFrom: null });
         expect(revivePatch({ gtdStatus: 'inbox' })).toBeNull();
