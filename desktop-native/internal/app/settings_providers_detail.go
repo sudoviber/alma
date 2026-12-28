@@ -23,6 +23,10 @@ func (a *App) provDetail(c *ui.Context, p *theme.Palette, st *provState) {
 	if prov == nil {
 		return
 	}
+	if prov.AcpCommand == provSharedCommand {
+		a.provSharedCard(key, p, st, prov) // settings_providers_share.go
+		return
+	}
 	switch prov.Type {
 	case "plugin":
 		a.provPluginCard(key, p, st, prov)
@@ -98,6 +102,7 @@ func (a *App) provPredefCard(c *ui.Context, p *theme.Palette, st *provState, d *
 		}
 		more = append(more, a.provProxyRows(c, p, st, prov.ID, d.typ, prov.Models, "")...)
 		a.provQuotas(c, p, st, prov)
+		a.provShareGroup(c, p, st, prov)
 		provMore(c, p, prov.ID, more)
 		if prov.APIKey == "" {
 			return
@@ -442,6 +447,7 @@ func (a *App) provCustomACPCard(c *ui.Context, p *theme.Palette, st *provState, 
 	a.provFrame(c, p, st, h, func() {
 		a.provACPConnection(c, p, st, prov, nil)
 		a.provQuotas(c, p, st, prov)
+		a.provShareGroup(c, p, st, prov)
 		provMore(c, p, prov.ID, a.provACPMore(c, p, st, prov, nil))
 		a.provModelsSection(c, p, st, prov, provModelsCfg{
 			title: provT("settings.providersUi.models"), fetch: true, manual: provT("settings.providersUi.modelIdAcpPlaceholder"),

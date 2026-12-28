@@ -72,6 +72,12 @@ func (a *App) syncSendThemePreview(name string) {
 // syncSettingsEvent runs on the socket goroutine.
 func (a *App) syncSettingsEvent(client *api.Client, ev api.Event) {
 	switch ev.Type {
+	case "provider_share_changed":
+		a.update(func() {
+			if st := a.provState(); st.share.asked {
+				a.provShareLoad(st)
+			}
+		})
 	case "settings_updated":
 		// useSettings mutates with the normalized broadcast; the load
 		// path normalizes, and the Settings window keeps unsaved edits

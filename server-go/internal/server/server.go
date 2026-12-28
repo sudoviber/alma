@@ -127,6 +127,7 @@ import (
 	"github.com/yetone/alma/server-go/internal/promptopt"
 	"github.com/yetone/alma/server-go/internal/prompts"
 	"github.com/yetone/alma/server-go/internal/providers"
+	"github.com/yetone/alma/server-go/internal/providershare"
 	"github.com/yetone/alma/server-go/internal/proxy"
 	"github.com/yetone/alma/server-go/internal/ptchost"
 	"github.com/yetone/alma/server-go/internal/ptcstats"
@@ -255,6 +256,7 @@ type Server struct {
 	Push          *mobilepush.Sender              // G37b: the phone pushes Go sends (push.go); nil while they are Node's
 	RelayOAuth    *mobilerelay.OAuth              // the relay sign-in flow (B80); nil while Node owns it
 	TeamHost      *teamhost.Runtime               // nil while Node owns the team listener and relay
+	Share         *providershare.Host             // lends this computer's Claude Code to others (provider_share.go)
 	Telegram      *telegram.Runtime               // the Telegram wire, poll and settings routes (B19)
 	TelegramBrain *telegrambridge.Service         // the Telegram bot's MessageBridge, unless ALMA_NODE_TELEGRAM=1
 	Discord       *discord.Runtime                // the Discord gateway shards and REST wire (B20)
@@ -1540,6 +1542,7 @@ func New(cfg Config) *Server {
 		teamSignIn = func() *jsonx.Object { return s.RelayOAuth.Begin(true) }
 	}
 	team.RegisterMember(r, s.teamRead, s.teamWrite, teamSignIn, s.teamMemberRelay) // G22/G23: idle reads and writes; G226: a member's
+	s.registerProviderShare(r)
 	if r.Enabled(teamhost.Group) {
 		// B18: the member listener's sockets and the team relay tunnel run
 		// here; Node keeps the team tables and the turn work.
@@ -2039,11 +2042,14 @@ func New(cfg Config) *Server {
 		// made on the computer, such as a model's context window
 		// (Discord: Blues). One word for a burst of changes.
 		s.Providers.Changed = later(300*time.Millisecond, func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if s.Share != nil {
+				s.Share.ProvidersChanged(ctx)
+			}
 			if s.Threads == nil {
 				return
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
 			_ = s.Threads.Broadcast(ctx, "providers_changed", map[string]any{}, nil)
 		})
 	}
@@ -3027,6 +3033,7 @@ func (s *Server) Run(ctx context.Context) error {
 	// by its StopTimeout): a quit is over in the time Node's own shutdown
 	// takes, not in the sum of every stop.
 	s.startSelfUpdateGo() // G182
+	go s.startProviderShare(ctx)
 	childCtx, stopChild := context.WithCancel(ctx)
 	defer stopChild()
 	childErr := make(chan error, 1)
@@ -3131,6 +3138,9 @@ func (s *Server) stopServices(budget time.Duration) {
 	}
 	if s.herdrRT != nil {
 		stop("herdr", s.herdrRT.Stop) // G136
+	}
+	if s.Share != nil {
+		stop("provider-share", s.Share.Close)
 	}
 	if s.TeamHost != nil {
 		stop("team", s.TeamHost.Close)

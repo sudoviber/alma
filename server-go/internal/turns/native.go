@@ -1105,7 +1105,8 @@ func (w *nativeWorkspace) grep(ctx context.Context, in *jsjson.Object) (any, err
 	case "count":
 		args = append(args, "-c")
 	}
-	args = append(args, pattern, searchTarget)
+	// After --: a pattern is never an option (--pre=sh runs a program).
+	args = append(args, "--", pattern, searchTarget)
 
 	// head_limit caps the whole answer (rg's -m only caps each file), and
 	// no answer is bigger than grepMaxBytes: rg stops once there is enough

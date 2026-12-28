@@ -73,6 +73,11 @@ describe.skipIf(process.platform === 'win32')('a remote folder that is here', ()
         expect(agentLaunch(config).remote).toEqual({ command: 'agent', target: 'box' });
     });
 
+    it('does not start a shared Claude Code on a host', () => {
+        const config = { command: 'alma-server', args: [], agent: { command: 'alma-share', args: [] }, cwd: folder } as unknown as Parameters<typeof agentLaunch>[0];
+        expect(() => agentLaunch(config)).toThrow('not in one that is on an SSH host');
+    });
+
     it('needs both answers whole', () => {
         const id = '6a1f0c0e-1111-4222-8333-444455556666';
         expect(sameFolderIdentity(`${id}\n1:2\n`, `${id}\n1:2\n`)).toBe(true);

@@ -445,6 +445,12 @@ export function agentLaunch(config: ACPSessionConfig): AgentLaunch {
     }
     const host = getRemoteHost(hostId);
     const agent = config.agent ?? { command: config.command, args: config.args };
+    // This computer's own program (server-go acpsession.ShareCommand).
+    if (agent.command === 'alma-share') {
+        throw new AcpAgentStartError(
+            'A shared Claude Code works in projects on this computer, not in one that is on an SSH host. Choose another provider for this project.'
+        );
+    }
     const script = remoteAcpAgentScript(config.cwd, agent.command, agent.args, config.apiProviderEnv);
     return {
         command: sshBin(),

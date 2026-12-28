@@ -248,6 +248,9 @@ func BuildTurnACPConfig(ctx context.Context, d ConfigDeps, provider *jsonx.Objec
 		host, additional := d.Workspace(ctx, workspacePath)
 		c.AdditionalDirectories = additional
 		if host != "" {
+			if acpCommand == acpsession.ShareCommand {
+				return nil, &AgentStartError{"A shared Claude Code works in projects on this computer, not in one that is on an SSH host. Choose another provider for this project."}
+			}
 			if d.RemoteHost == nil {
 				return nil, ErrConfigNode
 			}

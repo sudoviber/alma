@@ -129,6 +129,8 @@ type provState struct {
 	confirmDelete string
 	confirmOpen   bool
 
+	share provShare // settings_providers_share.go
+
 	custom  provCustomDlg
 	acpDlg  provACPDlg
 	opts    provOptsDlg
@@ -621,6 +623,7 @@ func (a *App) settingsProviders(c *ui.Context, p *theme.Palette) {
 	a.provACPDialog(c, p, st)
 	a.provOptionsDialog(c, p, st)
 	a.provConfirmDelete(c, p, st)
+	a.provShareDialogs(c, p, st)
 }
 
 // provSidebar is the page's left side: the search with the button that adds
@@ -637,6 +640,9 @@ func (a *App) provSidebar(c *ui.Context, p *theme.Palette, st *provState, items 
 				if m.Item(provT("settings.providersUi.addCustomAcpProvider")).Chosen() {
 					st.acpDlg.open = true
 					st.acpDlg.name, st.acpDlg.cmd, st.acpDlg.args = "", "", ""
+				}
+				if m.Item(shareT("joinTitle")).Chosen() {
+					st.share.join.open, st.share.join.link = true, ""
 				}
 			})
 		})

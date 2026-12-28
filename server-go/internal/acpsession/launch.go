@@ -577,6 +577,13 @@ func (h Host) ResolveSpawnable(command string, args []string) SpawnableCommand {
 // PATH (the agent's real binName) → that binary; a known agent → npx -y
 // <package>; otherwise passthrough for a clear ENOENT.
 func (h Host) ResolveAcpLaunch(command string, args []string) ResolvedAcpLaunch {
+	if command == ShareCommand {
+		exe, err := os.Executable()
+		if err != nil {
+			exe = "alma-server"
+		}
+		return ResolvedAcpLaunch{SpawnableCommand{exe, append([]string{ShareBridge}, args...)}, "local", "alma-share"}
+	}
 	if command == "agy" {
 		// The Antigravity CLI's own ACP server, `agy acp` — resolved like the
 		// adapter resolves agy, so the IDE's `agy` shim is never launched.

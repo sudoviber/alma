@@ -31,9 +31,16 @@ func ContextWindowKey(providerID, modelID string) string { return providerID + "
 
 var claudeCodeSpawnRE = lazyre.New(`(?i)claude-(?:code|agent)-acp|acp-extension-claude`)
 
-// IsClaudeCodeAcp is isClaudeCodeAcp.
+// ShareCommand is the acpCommand of a Claude Code another computer shares
+// (internal/providershare): this program's own ShareBridge subcommand.
+const (
+	ShareCommand = "alma-share"
+	ShareBridge  = "share-bridge"
+)
+
+// IsClaudeCodeAcp is isClaudeCodeAcp, and a shared Claude Code.
 func IsClaudeCodeAcp(acpCommand string, acpArgs []string) bool {
-	if acpCommand == "claude-code-acp" {
+	if acpCommand == "claude-code-acp" || acpCommand == ShareCommand || len(acpArgs) > 0 && acpArgs[0] == ShareBridge {
 		return true
 	}
 	return claudeCodeSpawnRE.MatchString(strings.Join(append([]string{acpCommand}, acpArgs...), " "))

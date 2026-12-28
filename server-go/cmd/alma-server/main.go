@@ -35,9 +35,11 @@ import (
 	// and a cron job in that zone never ran (Discord: Asty).
 	_ "time/tzdata"
 
+	"github.com/yetone/alma/server-go/internal/acpsession"
 	"github.com/yetone/alma/server-go/internal/debugsrv"
 	"github.com/yetone/alma/server-go/internal/gctune"
 	"github.com/yetone/alma/server-go/internal/nodechild"
+	"github.com/yetone/alma/server-go/internal/providershare"
 	"github.com/yetone/alma/server-go/internal/secrets"
 	"github.com/yetone/alma/server-go/internal/server"
 	"github.com/yetone/alma/server-go/internal/sshlogin"
@@ -325,6 +327,13 @@ func main() {
 		return
 	}
 	argv := os.Args[1:]
+	if len(argv) == 2 && argv[0] == acpsession.ShareBridge { // a Claude Code another computer shares, as an ACP agent
+		if err := providershare.RunBridge(argv[1], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	o := parseArgs(argv)
 	if !o.err && o.command == "build-version" {
 		if v := strings.TrimSpace(buildVersion); v != "" {
