@@ -3,6 +3,7 @@ package turns
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -74,6 +75,9 @@ func (l *LocalTools) run(ctx context.Context, name string, in *jsjson.Object) (a
 	case "Glob":
 		return w.glob(ctx, in)
 	case "Grep":
+		if _, err := exec.LookPath("rg"); err != nil {
+			return w.grepWithoutRg(ctx, in)
+		}
 		return w.grep(ctx, in)
 	case "Bash":
 		return l.bash(ctx, in)
