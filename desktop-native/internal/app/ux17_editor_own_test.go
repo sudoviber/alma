@@ -44,6 +44,36 @@ func TestEdMacFind(t *testing.T) {
 	}
 }
 
+// An app picked before Alma knew it (Winc) becomes the editor Alma now
+// knows; one Alma still doesn't know stays the user's own.
+func TestEdAdopt(t *testing.T) {
+	dir := t.TempDir()
+	winc := edApp{"winc", "Winc", filepath.Join(dir, "winc.app"), "winc"}
+	other := filepath.Join(dir, "Other.app")
+	for _, p := range []string{winc.mac, other} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edStubs(t, nil)
+	for i, c := range []struct{ own, chosen, wantID, wantOwn string }{
+		{winc.mac, edOwn, "winc", ""},
+		{winc.mac, "vscode", "vscode", ""}, // picked once, another chosen since
+		{other, edOwn, edOwn, other},
+	} {
+		t.Setenv("ALMA_NATIVE_PREFS", filepath.Join(t.TempDir(), "prefs.json"))
+		artPrefSet(edOwnPref, c.own)
+		artPrefSet(edPref, c.chosen)
+		edAdopt("darwin", []edApp{edApps[1], winc})
+		var id, own string
+		artPrefGet(edPref, &id)
+		artPrefGet(edOwnPref, &own)
+		if id != c.wantID || own != c.wantOwn {
+			t.Errorf("%d: chosen %q, own %q; want %q, %q", i, id, own, c.wantID, c.wantOwn)
+		}
+	}
+}
+
 // An app the user picks joins the editors, opens workspaces, and goes from
 // the list once it is gone from the computer.
 func TestEdOwnApp(t *testing.T) {

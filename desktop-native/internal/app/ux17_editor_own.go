@@ -107,11 +107,9 @@ func edRuns(goos, path string) bool {
 // anything else as the user's own.
 func edSetOwn(goos, path string) error {
 	path = strings.TrimRight(path, `/`)
-	for _, e := range edDetect() {
-		if path == e.mac || path == edProgram(goos, e) {
-			artPrefSet(edPref, e.id)
-			return nil
-		}
+	if id := edKnown(goos, edDetect(), path); id != "" {
+		artPrefSet(edPref, id)
+		return nil
 	}
 	if !edRuns(goos, path) {
 		return errors.New(strings.ReplaceAll(i18n.T("settings.codingAgent.editorNotApp", "{{name}} isn't an app that can be opened"), "{{name}}", filepath.Base(path)))
@@ -119,6 +117,35 @@ func edSetOwn(goos, path string) error {
 	artPrefSet(edOwnPref, path)
 	artPrefSet(edPref, edOwn)
 	return nil
+}
+
+// edKnown is the id of the editor in found that is the app at path, "" for
+// an app Alma doesn't know.
+func edKnown(goos string, found []edApp, path string) string {
+	for _, e := range found {
+		if path == e.mac || path == edProgram(goos, e) {
+			return e.id
+		}
+	}
+	return ""
+}
+
+// edAdopt makes the app the user picked the editor in found it is, once
+// Alma knows it (Winc): it is listed once, and opens files at their line.
+func edAdopt(goos string, found []edApp) {
+	own, ok := edOwnApp()
+	if !ok {
+		return
+	}
+	id := edKnown(goos, found, own.mac)
+	if id == "" {
+		return
+	}
+	var want string
+	if artPrefGet(edPref, &want); want == edOwn {
+		artPrefSet(edPref, id)
+	}
+	artPrefDel(edOwnPref)
 }
 
 // edPickFile is the open panel for an app (tests replace it).

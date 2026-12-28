@@ -77,6 +77,7 @@ var edDetect = func() []edApp {
 			}
 		}
 	}
+	edAdopt(runtime.GOOS, edFound)
 	return edFound
 }
 
