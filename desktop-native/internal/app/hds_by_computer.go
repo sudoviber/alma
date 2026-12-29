@@ -84,13 +84,16 @@ func (a *App) hdsComputers(c *ui.Context, p *theme.Palette, sel hdsSel, list []h
 		host = sel.Host.ID
 	}
 	// A conversation opened from elsewhere is shown: its computer opens.
-	if now := host + "\x00" + activeTab; now != s.computerOf {
+	if was, ok := s.computerOf[host]; !ok || was != activeTab {
 		for _, m := range list {
-			if s.computerOf != "" && m.has(activeTab) {
+			if ok && m.has(activeTab) {
 				s.tree.set(host+"\x00computer:"+m.name, false)
 			}
 		}
-		s.computerOf = now
+		if s.computerOf == nil {
+			s.computerOf = map[string]string{}
+		}
+		s.computerOf[host] = activeTab
 	}
 	for i, m := range list {
 		key := host + "\x00computer:" + m.name

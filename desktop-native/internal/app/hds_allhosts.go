@@ -13,7 +13,10 @@ import (
 // All computers (Discord: oreoft): with more than one computer, the
 // sidebar can list every computer's chats at once, a section each, as the
 // phone's Agents tab does. A row opens its pane on its own computer; the
-// route then selects that computer for the main area.
+// route then selects that computer for the main area. The More menu's
+// grouping, workspace style and sort hold here too: the workspace filter is
+// one bar for every computer (hds_allspaces.go), and each computer's section
+// is grouped as its list is alone.
 
 const (
 	hdsAllHostsPref = "alma.herdr.allHosts"
@@ -57,14 +60,23 @@ type hdsAllRows struct {
 
 func (a *App) hdsAllList(c *ui.Context, p *theme.Palette, sel hdsSel) {
 	a.hdsPrefs()
+	a.hds.folding = false
 	now := c.Now().UnixMilli()
-	hosts := sel.Hosts.Hosts
-	hss := make([]hdsSel, len(hosts))
-	rows := make([]hdsAllRows, len(hosts))
-	for i := range hosts {
-		h := hosts[i]
-		st, act := a.hdsWatch(h.ID)
-		hss[i] = hdsSel{Reg: sel.Reg, Hosts: sel.Hosts, Host: &h, Store: st, Activity: act, State: st.State()}
+	all := a.hdsAllSel(sel) // hds_allspaces.go
+	project, pid := a.hdsAllProject(all), ""
+	if project != nil {
+		pid = project.ID
+	}
+	if len(all.State.Snapshot.Workspaces) > 1 && !a.hdsTreeOn() {
+		a.hdsWorkspaces(c, p, all, pid)
+	}
+	hss := a.hds.all.parts
+	if project != nil { // only the computer it is on
+		hs, _ := a.hdsAllPart(pid)
+		hss = []hdsSel{hs}
+	}
+	rows := make([]hdsAllRows, len(hss))
+	for i := range hss {
 		rows[i] = a.hdsAllRowsOf(hss[i], now)
 		a.hdsPollWsIcons(hss[i])
 	}
@@ -72,9 +84,9 @@ func (a *App) hdsAllList(c *ui.Context, p *theme.Palette, sel hdsSel) {
 	// phone shows them (Discord: oreoft); each row still opens on its own
 	// computer.
 	a.hdsAllPinned(c, p, hss, rows, now)
-	for i := range hosts {
+	for i := range hss {
 		hs, r := hss[i], rows[i]
-		ui.Column(c.Key("all:"+hosts[i].ID)).Shrink(0).FillWidth().Padding(w3Num(10, 7), 0, 0, 0).Children(func() {
+		ui.Column(c.Key("all:"+hs.Host.ID)).Shrink(0).FillWidth().Padding(w3Num(10, 7), 0, 0, 0).Children(func() {
 			a.hdsAllHost(c, p, hs, r, now)
 		})
 	}
@@ -82,15 +94,18 @@ func (a *App) hdsAllList(c *ui.Context, p *theme.Palette, sel hdsSel) {
 	a.hdsAllDone(c, p, hss, rows, now) // hds_done.go
 }
 
-// hdsAllRowsOf is hs's chats, pinned ones apart (hds_pinned.go).
+// hdsAllRowsOf is hs's chats in the workspace the filter is on, pinned ones
+// apart (hds_pinned.go).
 func (a *App) hdsAllRowsOf(hs hdsSel, now int64) hdsAllRows {
-	st := hs.State
-	if hs.Store == nil || hs.Host == nil || st.Available != herdr.AvailYes || !st.HerdrOnline ||
-		(len(st.Snapshot.Workspaces) == 0 && !st.Live) {
+	if !hdsAllReady(hs) {
 		return hdsAllRows{}
 	}
+	st, pid := hs.State, ""
+	if project := a.hdsProjectOf(hs); project != nil {
+		pid = project.ID
+	}
 	act := hs.Activity.State()
-	list := a.hdsConversations(hs, &act, "")
+	list := a.hdsConversations(hs, &act, pid)
 	_, list = hdsSplitSnoozed(list, now)
 	laterMap := a.hdsLaterTabs(hs.Host.ID)
 	laterRows, list := hdsSplitLater(laterMap, list, now)
@@ -131,8 +146,8 @@ func (a *App) hdsAllLater(c *ui.Context, p *theme.Palette, hss []hdsSel, rows []
 					w := s.accW
 					s.laterRowMap = r.laterMap
 					s.accW = hdsLaterAccWidth(c, units, r.laterMap, now)
-					ui.Column(c.Key("lt:" + hs.Host.ID)).Shrink(0).FillWidth().Children(func() {
-						a.hdsRenderBlocks(c, p, hs, "lt:"+hs.Host.ID, units, true, r.activeTab, now, true, false)
+					ui.Column(c.Key("lt:"+hs.Host.ID)).Shrink(0).FillWidth().Children(func() {
+						a.hdsRenderBlocks(c, p, hs, "lt:"+hs.Host.ID, units, a.hdsProjectOf(hs) == nil, r.activeTab, now, true, false)
 					})
 					s.laterRowMap = prevLater
 					s.accW = w
@@ -170,8 +185,8 @@ func (a *App) hdsAllPinned(c *ui.Context, p *theme.Palette, hss []hdsSel, rows [
 					// Rows are keyed by tab id, which two computers can
 					// share: each computer's pins get their own column.
 					hs, r := hss[i], r
-					ui.Column(c.Key("pn:" + hs.Host.ID)).Shrink(0).FillWidth().Children(func() {
-						a.hdsRenderBlocks(c, p, hs, "pn:"+hs.Host.ID, hdsUnits(r.pinned), true, r.activeTab, now, false, false)
+					ui.Column(c.Key("pn:"+hs.Host.ID)).Shrink(0).FillWidth().Children(func() {
+						a.hdsRenderBlocks(c, p, hs, "pn:"+hs.Host.ID, hdsUnits(r.pinned), a.hdsProjectOf(hs) == nil, r.activeTab, now, false, false)
 					})
 				}
 			})
@@ -237,15 +252,35 @@ func (a *App) hdsAllHost(c *ui.Context, p *theme.Palette, hs hdsSel, rows hdsAll
 	}
 
 	list, activeTab := rows.list, rows.activeTab
-	if len(list) == 0 {
+	project, tree := a.hdsProjectOf(hs), a.hdsTreeOn()
+	// Every workspace's last tab is closed: their names are the list.
+	names := (s.byWorkspace || tree) && project == nil && !s.unreadOnly && hdsAnyEmptySpace(st.Snapshot)
+	if len(list) == 0 && !names {
 		if len(rows.pinned) > 0 || len(rows.later) > 0 || len(rows.done) > 0 {
 			return // all of them are in Pinned, Later or Done
 		}
 		if s.unreadOnly {
 			note(i18n.T("herdr.sidebar.allRead", "All caught up"))
+		} else if project != nil {
+			note(i18n.T("herdr.sidebar.nothingHere", "No conversations here yet"))
 		} else {
 			note(i18n.T("herdr.page.noAgents", "No agents yet"))
 		}
+		return
+	}
+
+	// Grouped as the computer's own list is (hdsList).
+	switch {
+	case tree:
+		s.accW = hdsAccWidth(c, list, now)
+		a.hdsTree(c, p, hs, list, activeTab, now)
+		return
+	case s.bySmart:
+		a.hdsSmart(c, p, hs, project, list, activeTab, now)
+		return
+	case s.byWorkspace:
+		s.accW = hdsAccWidth(c, list, now)
+		a.hdsSpaces(c, p, hs, project, list, activeTab, true, now)
 		return
 	}
 
@@ -274,7 +309,7 @@ func (a *App) hdsAllHost(c *ui.Context, p *theme.Palette, hs hdsSel, rows hdsAll
 				open = true
 			}
 		}
-		if r.rank == 2 && shown >= hdsAllHostsCap && !open {
+		if project == nil && r.rank == 2 && shown >= hdsAllHostsCap && !open {
 			hidden++
 			continue
 		}
@@ -285,7 +320,7 @@ func (a *App) hdsAllHost(c *ui.Context, p *theme.Palette, hs hdsSel, rows hdsAll
 	ui.Column(c.Key("rows")).Shrink(0).FillWidth().Padding(2, 0, 0, 0).Children(func() {
 		for rank, keys := range [3]string{"ny", "wk", "st"} {
 			if len(groups[rank]) > 0 {
-				a.hdsRenderBlocks(c, p, hs, keys, groups[rank], true, activeTab, now, rank == 1, false)
+				a.hdsRenderBlocks(c, p, hs, keys, groups[rank], project == nil, activeTab, now, rank == 1, false)
 			}
 		}
 	})

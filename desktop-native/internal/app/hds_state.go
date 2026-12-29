@@ -91,6 +91,7 @@ type hdsCtxMenu struct {
 
 // hdsDrag is a row dragged within its space (SpaceRows).
 type hdsDrag struct {
+	host    string // two computers' spaces and rows can have the same ids
 	ws, id  string
 	order   []string // the order while it goes
 	order0  []string // the order it started from
@@ -182,6 +183,7 @@ type hdsState struct {
 	noDisplay                      map[string]bool   // per host: it said it has no desktop (hds_nodisplay.go)
 	unreadOnly                     bool
 	allHosts, allHostsRead         bool // All computers (hds_allhosts.go)
+	all                            hdsAllMemo // every computer's workspaces (hds_allspaces.go)
 	folded, foldedRead             bool
 	// The attention layout (hds_attention.go): byWorkspace is the old
 	// grouping instead; bySmart groups by AI-inferred semantic categories
@@ -191,7 +193,7 @@ type hdsState struct {
 	bySmart        bool
 	smartCollapsed map[string]map[string]bool
 	smartAutoAsked map[string]bool
-	computerOf     string // the open conversation last frame (hds_by_computer.go)
+	computerOf     map[string]string // per host: the open conversation last frame (hds_by_computer.go)
 	// tree is the Tree style's folders (hds_tree.go).
 	tree hdsTreeState
 	// wsStyle is how the workspace filter looks (hds_wsstyle.go): behind the
