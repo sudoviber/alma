@@ -1581,6 +1581,10 @@ func (a *App) hdsRow(c *ui.Context, p *theme.Palette, sel hdsSel, cv herdr.Conve
 
 func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv herdr.Conversation, space string, showProject, active, muted bool, now int64, fold *hdsRowFold, dim bool) ui.Element {
 	s := &a.hds
+	hostID := herdr.LocalHostID
+	if sel.Host != nil && sel.Host.ID != "" {
+		hostID = sel.Host.ID
+	}
 	picking, pickKey := s.pick.on, hdsPickKey{} // hds_select.go
 	if sel.Host != nil {
 		pickKey = hdsPickKey{sel.Host.ID, cv.Pane.ID}
@@ -1693,7 +1697,7 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 	if sc = b.AnimateWith(hdsPressKey{}, sc, 150*time.Millisecond, twEaseOut); sc != 1 {
 		b.TransformOrigin(.5, .5).Scale(sc, sc)
 	}
-	if a.hds.deleting[cv.Pane.ID] {
+	if a.hds.deleting[hdsHostKey(hostID, cv.Pane.ID)] {
 		b.Opacity(.45).Disabled(true)
 	}
 	// Dimmed rows (Working section) fade each non-overlapping child instead of
@@ -1701,7 +1705,7 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 	// an offscreen groupLayer per row and takes hdsWorking out of repaintParts,
 	// forcing a full-window repaint + N offscreen Metal passes every frame.
 	dimOp := float32(1)
-	if dim && !qq2006On() && !a.hds.deleting[cv.Pane.ID] {
+	if dim && !qq2006On() && !a.hds.deleting[hdsHostKey(hostID, cv.Pane.ID)] {
 		target := float32(.55)
 		if active || b.Hovered() {
 			target = 1
@@ -1804,8 +1808,8 @@ func (a *App) hdsRowFoldable(c *ui.Context, p *theme.Palette, sel hdsSel, cv her
 				if cv.Unread {
 					ink = p.Foreground
 				}
-				lit = a.sbLamp(c, p, b, t, "hds:"+cv.RowID(), ink, active || s.drag != nil || s.ctxMenu != nil) // sidebar_lamp.go: Magpie's nav lamp, as Alma's rows
-				lit.lightAll(sbInk{m, hdsAgentMarkInk(p)}, sbInk{bell, p.Foreground.Alpha(0.3)})                // a lit row's mark is the grey one (muted: !active)
+				lit = a.sbLamp(c, p, b, t, "hds:"+hdsHostKey(hostID, cv.RowID()), ink, active || s.drag != nil || s.ctxMenu != nil) // sidebar_lamp.go: Magpie's nav lamp, as Alma's rows
+				lit.lightAll(sbInk{m, hdsAgentMarkInk(p)}, sbInk{bell, p.Foreground.Alpha(0.3)})                                    // a lit row's mark is the grey one (muted: !active)
 			}
 			if task != "" {
 				dimEl(ui.Text(c, task).FontSize(11.5).LineHeight(15.0 / 11.5).TextColor(p.Foreground.Alpha(0.45)).TextAlign(ui.Start).MaxLines(1).Ellipsis("…"))
@@ -2418,13 +2422,17 @@ func (a *App) hdsCtxMenuView(c *ui.Context, p *theme.Palette, sel hdsSel) {
 				a.hdsAsk(pend("rename"))
 			}
 			if m.ws != nil && sel.Store != nil {
+				wsHost := ""
+				if sel.Host != nil {
+					wsHost = sel.Host.ID
+				}
 				if sbMenuItem(c, p, "folders", cmpFolderOpen, p.Foreground, i18n.T("herdr.menu.folders", "Folders…"), p.Foreground, nil).Clicked() && open {
 					s.ctxMenu = nil
-					a.hdsOpenFolders(*m.ws)
+					a.hdsOpenFolders(wsHost, *m.ws)
 				}
 				if m.ws.GitRepo && sbMenuItem(c, p, "worktree", hdciGitBranch, p.Foreground, i18n.T("herdr.menu.worktree", "Worktree…"), p.Foreground, nil).Clicked() && open {
 					s.ctxMenu = nil
-					a.hdsOpenWorktree(*m.ws)
+					a.hdsOpenWorktree(wsHost, *m.ws)
 				}
 				if offer, custom := a.hdsWsIconMenu(sel, m.ws); offer { // hds_wsicons.go
 					if sbMenuItem(c, p, "ws-icon", luImage, p.Foreground, i18n.T("herdr.menu.changeIcon", "Change icon…"), p.Foreground, nil).Clicked() && open {

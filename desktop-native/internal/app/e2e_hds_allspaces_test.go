@@ -38,13 +38,13 @@ func newHdsAllRig(t *testing.T) *hdsAllRig {
 		rp.ServeHTTP(w, r)
 	}))
 	t.Cleanup(front.Close)
-	a, p, tt := hdtE2E(t, 280, 1000, func(a *App, c *ui.Context, pal *theme.Palette) {
+	a, p, tt := hdtE2E(t, 640, 1000, func(a *App, c *ui.Context, pal *theme.Palette) {
 		if a.hds.reg == nil {
 			return
 		}
 		sel := a.hdsSelected()
 		ui.Column(c).Width(280).FillHeight().Background(pal.Sidebar).Children(func() {
-			a.hdsHeader(c, pal, sel)
+			hdsTestHead(a, c, pal, sel)
 			a.hdsNav(c, pal, sel)
 		})
 		a.hdsCtxMenuView(c, pal, sel)
@@ -93,23 +93,32 @@ func (r *hdsAllRig) rows(text string) []ui.Rect {
 func (r *hdsAllRig) click(b ui.Rect) {
 	r.tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
 	hdtSettle(r.p, r.tt, 600*time.Millisecond)
-	r.tt.Move(275, 995)
+	r.tt.Move(10, 10)
+
 	hdtSettle(r.p, r.tt, 300*time.Millisecond)
 }
 
-// more picks label in the More menu.
+// more picks label in the Filter menu's Group and sort submenu.
 func (r *hdsAllRig) more(t *testing.T, label string) {
 	t.Helper()
-	if err := r.tt.Click("More"); err != nil {
-		t.Fatal(err)
+	if err := r.tt.Click("Filter"); err != nil {
+		t.Fatalf("no Filter button: %v: %q", err, r.tt.Texts())
 	}
 	hdtSettle(r.p, r.tt, 400*time.Millisecond)
+	g, ok := r.tt.Find("Group and sort")
+	if !ok {
+		t.Fatalf("no Group and sort in the menu: %q", r.tt.Texts())
+	}
+	r.tt.Move(g.X+g.W/2, g.Y+g.H/2)
+	hdtSettle(r.p, r.tt, 500*time.Millisecond)
 	m := r.tt.FindAll(label)
 	if len(m) == 0 {
-		t.Fatalf("no %q in the menu: %q", label, r.tt.Texts())
+		t.Fatalf("no %q in the submenu: %q", label, r.tt.Texts())
 	}
 	r.click(m[len(m)-1])
-	r.until(t, "the menu gone", func() bool { return !r.a.hds.moreMenu && !r.tt.HasText("Sort workspaces") })
+	r.until(t, "the menu gone", func() bool {
+		return !r.a.hds.moreMenu && !r.tt.HasText("Group and sort") && !r.tt.HasText("Sort workspaces")
+	})
 }
 
 func TestE2EHdsAllGrouping(t *testing.T) {
@@ -124,11 +133,10 @@ func TestE2EHdsAllGrouping(t *testing.T) {
 	if len(old) != 2 || len(flaky) != 2 {
 		t.Fatalf("rows: %v, %v in %q", old, flaky, r.tt.Texts())
 	}
-	heads := r.rows("herdr") // the filter's, then one on each computer
-	if len(heads) < 3 {
-		t.Fatalf("herdr stands %d times, want the filter and a head on each computer: %q", len(heads), r.tt.Texts())
+	heads := r.rows("herdr") // one on each computer
+	if len(heads) != 2 {
+		t.Fatalf("herdr stands %d times, want a head on each computer: %q", len(heads), r.tt.Texts())
 	}
-	heads = heads[len(heads)-2:]
 	m, s := mac[len(mac)-1].Y, studio[len(studio)-1].Y
 	ys := []float32{m, old[0].Y, heads[0].Y, flaky[0].Y, s, old[1].Y, heads[1].Y, flaky[1].Y}
 	if !slices.IsSorted(ys) {
@@ -183,7 +191,7 @@ func TestE2EHdsAllFilter(t *testing.T) {
 			if r.a.hdsProject("studio") != "" {
 				t.Errorf("Studio's own filter moved to %q", r.a.hdsProject("studio"))
 			}
-			r.p.post(func() { r.a.hdsPickProject(r.a.hdsAllSel(r.a.hdsSelected()), "") })
+			r.a.post(func() { r.a.hdsPickProject(r.a.hdsAllSel(r.a.hdsSelected()), "") })
 			r.until(t, "every chat again", func() bool { return len(r.rows(old)) == 2 })
 		})
 	}
@@ -210,9 +218,15 @@ func TestE2EHdsAllFilter(t *testing.T) {
 		if len(b) == 0 {
 			t.Fatalf("no deck: %q", r.tt.Texts())
 		}
+		card := b[0] // the deck's face, not one of the pips below it
+		for _, q := range b[1:] {
+			if q.W*q.H > card.W*card.H {
+				card = q
+			}
+		}
 		for range 4 { // from All: alma, herdr, alma, herdr
 			was := r.a.hdsProject(hdsAllHostID)
-			r.click(b[0])
+			r.click(card)
 			r.until(t, "the next card", func() bool { return r.a.hdsProject(hdsAllHostID) != was })
 		}
 	})
@@ -222,17 +236,18 @@ func TestE2EHdsAllFilter(t *testing.T) {
 // menu goes to the row's own computer.
 func TestE2EHdsAllFilterFollows(t *testing.T) {
 	r := newHdsAllRig(t)
-	r.p.post(func() {
+	r.a.post(func() {
 		all := r.a.hdsAllSel(r.a.hdsSelected())
 		r.a.hdsPickProject(all, hdsAllID("studio", "w2"))
 	})
 	r.until(t, "Studio's herdr alone", func() bool { return len(r.rows("Refactor the hosts list")) == 0 })
-	r.p.post(func() { r.a.hdsOpenPane(herdr.LocalHostID, "p3") })
+	r.a.post(func() { r.a.hdsOpenPane(herdr.LocalHostID, "p3") })
 	r.until(t, "the filter on This Mac's alma", func() bool {
 		return r.a.hdsProject(hdsAllHostID) == hdsAllID(herdr.LocalHostID, "w1") && len(r.rows("Refactor the hosts list")) == 1
 	})
-	r.p.post(func() { r.a.hdsPickProject(r.a.hdsAllSel(r.a.hdsSelected()), "") })
+	r.a.post(func() { r.a.hdsPickProject(r.a.hdsAllSel(r.a.hdsSelected()), "") })
 	r.until(t, "every chat", func() bool { return len(r.rows("Refactor the hosts list")) == 2 })
+	r.more(t, "Chips")
 
 	b := r.tt.FindAll("herdr · Studio")
 	if len(b) == 0 {
@@ -243,7 +258,7 @@ func TestE2EHdsAllFilterFollows(t *testing.T) {
 	if m := r.a.hds.ctxMenu; m == nil || m.host != "studio" || m.ws == nil || m.ws.ID != "w2" {
 		t.Fatalf("the chip's menu is on %+v", m)
 	}
-	r.p.post(func() { r.a.hds.ctxMenu = nil })
+	r.a.post(func() { r.a.hds.ctxMenu = nil })
 	hdtSettle(r.p, r.tt, 600*time.Millisecond)
 
 	// Two rows of the same id, one on each computer: only one is dragged.
@@ -268,21 +283,20 @@ func TestE2EHdsAllFilterFollows(t *testing.T) {
 	}
 }
 
-// Once the filter scrolled away the header switches it, over every
-// computer's workspaces too.
+// Once the workspace bar scrolled away the Filter menu switches it, over
+// every computer's workspaces too.
 func TestE2EHdsAllHeaderSwitcher(t *testing.T) {
 	r := newHdsAllRig(t)
+	r.more(t, "Chips") // the look with a bar to scroll away
 	r.tt.SetSize(280, 300)
 	hdtSettle(r.p, r.tt, 300*time.Millisecond)
 	r.tt.Scroll(140, 200, 0, 400)
-	r.until(t, "the header's switcher", func() bool { return r.a.hds.barGone })
+	r.until(t, "the bar scrolled away", func() bool { return r.a.hds.barGone })
 	shot(t, r.tt, "hds-all-header")
-	b, ok := r.tt.Find("/")
-	if !ok {
-		t.Fatalf("no switcher: %q", r.tt.Texts())
+	if err := r.tt.Click("Filter"); err != nil {
+		t.Fatalf("no Filter button: %v: %q", err, r.tt.Texts())
 	}
-	r.tt.ClickAt(b.X+b.W+16, b.Y+b.H/2)
-	hdtSettle(r.p, r.tt, 500*time.Millisecond)
+	hdtSettle(r.p, r.tt, 400*time.Millisecond)
 	if m := r.tt.FindAll("herdr · Studio"); len(m) == 0 {
 		t.Fatalf("Studio's workspaces are not in the menu: %q", r.tt.Texts())
 	} else {

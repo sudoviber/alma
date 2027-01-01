@@ -95,10 +95,24 @@ func (a *App) hdsComputers(c *ui.Context, p *theme.Palette, sel hdsSel, list []h
 		}
 		s.computerOf[host] = activeTab
 	}
+	allHosts := a.hdsAllHostsOn(sel)
 	for i, m := range list {
 		key := host + "\x00computer:" + m.name
 		closed := s.tree.closed(key)
+		// All computers already names this computer over its section: don't
+		// repeat it over the computer's own spaces.
+		own := allHosts && m.name == ""
 		ui.Column(c.Key("computer:" + m.name)).Shrink(0).Transition(a.hdsGroupMotion()).Children(func() {
+			if own {
+				for j, pt := range m.parts {
+					top := float32(10)
+					if j == 0 {
+						top = 4
+					}
+					space(pt, top, pt.ws.Label)
+				}
+				return
+			}
 			if i > 0 {
 				ui.Box(c).Height(10).Shrink(0)
 			}

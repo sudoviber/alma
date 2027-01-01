@@ -182,7 +182,7 @@ type hdsState struct {
 	projects                       map[string]string // per host; "" = all
 	noDisplay                      map[string]bool   // per host: it said it has no desktop (hds_nodisplay.go)
 	unreadOnly                     bool
-	allHosts, allHostsRead         bool // All computers (hds_allhosts.go)
+	allHosts, allHostsRead         bool       // All computers (hds_allhosts.go)
 	all                            hdsAllMemo // every computer's workspaces (hds_allspaces.go)
 	folded, foldedRead             bool
 	// The attention layout (hds_attention.go): byWorkspace is the old
@@ -303,6 +303,7 @@ type hdsState struct {
 	newWsBusy              bool
 	newWsErr               string
 	newWsStore             *herdr.Store
+	newWsHost              string      // the computer newWsStore belongs to, for All computers
 	newWsMachine           string      // the ssh computer it is made on; "" for the store's
 	ssh                    hdsMachines // hds_machines.go
 	newWsDirs              []string    // more folders (hds_folders.go)
@@ -596,6 +597,15 @@ func (a *App) hdsOnHost(sel hdsSel, id string) hdsSel {
 		}
 	}
 	return sel
+}
+
+// hdsHostKey names an id within its computer: two computers can have tabs and
+// panes with the same id.
+func hdsHostKey(host, id string) string {
+	if host == "" {
+		host = herdr.LocalHostID
+	}
+	return host + "\x00" + id
 }
 
 // hdsMarkSeen marks a pane read (activity.markSeen), for the pane view.
